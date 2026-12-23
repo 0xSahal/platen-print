@@ -7,7 +7,7 @@ import { Field, Notice } from "./ui";
 interface Input { name: string; label: string; type?: string; autoComplete: string; hint?: string; optional?: boolean }
 
 /** Only same-site paths are followed after login, so a crafted link cannot send people elsewhere. */
-export const safeNext = (n?: string | null) => (n && /^\/(?![/\\])/.test(n) ? n : null);
+export const safeNext = (n?: string | null) => (n && /^\/(?![/\\])[^\\\s\p{Cc}]*$/u.test(n) ? n : null);
 
 export function AuthForm({ endpoint, inputs, submit, next, extra, done, footer }: { endpoint: string; inputs: Input[]; submit: string; next?: string | null; extra?: Record<string, string>; done?: string; footer?: ReactNode }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<ApiError | null>(null), [finished, setFinished] = useState(false);

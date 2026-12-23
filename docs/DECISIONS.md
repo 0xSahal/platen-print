@@ -25,7 +25,8 @@ Where the brief was silent or could be read two ways, this is what was chosen an
 - **One engine for browser and server.** The alternative, a canvas library on screen and separate PDF code, drifts: line breaks and widths differ, and the customer approves something that is not what prints.
 - **Own login instead of Supabase Auth.** It is a small amount of code (scrypt, hashed session tokens, rate limits), it works before any account exists, and it also issues bearer tokens for a mobile app. The trade-off is no social login.
 - **A JSON API with services behind it.** Pages and the API call the same services, so a mobile app or corporate portal can use the platform as it stands.
-- **Hosted card page.** Stripe Checkout takes the card, so card details never touch this server. The amount is confirmed with Stripe, not read from the return link. Stripe's local-currency conversion is off, so the customer pays exactly the quoted GBP price. A signed webhook records the payment even if the customer closes the tab.
+- **Hosted card page.** Stripe Checkout takes the card, so card details never touch this server. The amount is confirmed with Stripe, not read from the return link. Stripe's local-currency conversion is off, so the customer pays exactly the quoted GBP price. A signed webhook records the payment even if the customer closes the tab. Editing or deleting a quote closes any Stripe page still open for it, so nobody pays an old price or for a deleted order.
+- **Uploaded PDFs print as they look.** Print uses the same crop and rotation a PDF viewer shows, because that is what the customer approved.
 - **Xero export as CSV.** It uses Xero's own import columns and sequential invoice numbers. The API version would send the same rows.
 
 ## Left out on purpose

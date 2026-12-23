@@ -26,7 +26,8 @@ export interface Checked { artwork: Artwork; variableData: VariableData | null; 
  * `draft` lets unfinished work be saved, but never ordered.
  */
 export async function checkArtwork(user: User, product: Product, selection: Selection, artwork: Artwork, data: VariableData | null, draft = false): Promise<Checked> {
-  const { config } = product;
+  const { config } = product, tenth = (n: number) => Math.round(n * 10) / 10;
+  selection = { ...selection, width: tenth(selection.width), height: tenth(selection.height) }; // cutters work to 0.1 mm
   let variableData: VariableData | null = null;
   if (artwork.kind === "design") {
     const doc = designDocSchema.parse(artwork.doc), piece = pieceFor(config, selection), fonts = await loadFonts();

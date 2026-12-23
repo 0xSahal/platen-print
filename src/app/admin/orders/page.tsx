@@ -9,7 +9,7 @@ import { orderNo, searchJobs } from "@/server/services/orders";
 
 export const metadata: Metadata = { title: "Jobs" };
 export default async function Jobs({ searchParams }: PageProps<"/admin/orders">) {
-  const raw = await searchParams, v = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : ""), f = { q: v("q"), stage: v("stage"), product: v("product"), from: v("from"), to: v("to"), archived: v("archived") === "1", page: Number(v("page")) || 1 };
+  const raw = await searchParams, v = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string).replaceAll("\0", "") : ""), f = { q: v("q"), stage: v("stage"), product: v("product"), from: v("from"), to: v("to"), archived: v("archived") === "1", page: Number(v("page")) || 1 };
   const [res, divisions] = await Promise.all([searchJobs(f), listDivisions()]);
   const link = (page: number) => `/admin/orders?${new URLSearchParams({ ...Object.fromEntries(Object.entries({ q: f.q, stage: f.stage, product: f.product, from: f.from, to: f.to, archived: f.archived ? "1" : "" }).filter(([, x]) => x)), page: String(page) })}`;
   return (

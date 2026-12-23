@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, RotateCw, Upload } from "lucide-react";
 import { calculatePrice, defaultSelection, formatMoney, formatUnit, validateSelection, type PriceBreakdown, type TaxSettings } from "@/engine/pricing";
 import { holePaths, pieceFor } from "@/engine/render";
@@ -12,10 +12,15 @@ import { Field } from "./ui";
 export interface ConfigurableProduct { id: string; name: string; config: ProductConfig; pricing: Pricing }
 
 /** Number box that lets people type freely and only reports real numbers. */
-export function NumberInput({ value, onChange, ...rest }: { value: number; onChange: (n: number) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => { if (Number(text) !== value) setText(Number.isFinite(value) ? String(value) : ""); /* eslint-disable-line */ }, [value]);
-  return <input {...rest} inputMode="decimal" className={`field ${rest.className ?? ""}`} value={text} onChange={(e) => { const t = e.target.value.replace(",", "."); if (!/^\d*\.?\d*$/.test(t)) return; setText(t); onChange(t === "" ? NaN : Number(t)); }} />;
+/** `lazy` waits for a pause, Enter or leaving the box, so typing 36 never applies a 3 on the way. */
+export function NumberInput({ value, onChange, lazy, ...rest }: { value: number; onChange: (n: number) => void; lazy?: boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  const [text, setText] = useState(String(value)), [left, setLeft] = useState(0), latest = useRef(onChange), pending = useRef<{ n: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => { latest.current = onChange; });
+  useEffect(() => () => clearTimeout(pending.current?.timer), []);
+  useEffect(() => { if (Number(text) !== value) setText(Number.isFinite(value) ? String(value) : ""); /* eslint-disable-line */ }, [value, left]);
+  const flush = () => { const p = pending.current; if (!p) return; clearTimeout(p.timer); pending.current = null; latest.current(p.n); };
+  const send = (n: number) => { if (!lazy) return onChange(n); clearTimeout(pending.current?.timer); pending.current = { n, timer: setTimeout(flush, 500) }; };
+  return <input {...rest} inputMode="decimal" className={`field ${rest.className ?? ""}`} value={text} onChange={(e) => { const t = e.target.value.replace(",", "."); if (!/^\d*\.?\d*$/.test(t)) return; setText(t); send(t === "" ? NaN : Number(t)); }} onBlur={() => { if (lazy) { flush(); setLeft(left + 1); } }} onKeyDown={(e) => { if (lazy && e.key === "Enter") flush(); }} />;
 }
 
 export function SelectionFields({ config, value: s, onChange, lockQuantity, idle }: { config: ProductConfig; value: Selection; onChange: (s: Selection) => void; lockQuantity?: string; idle?: boolean }) {
@@ -104,7 +109,7 @@ export function Configurator({ product, tax, initial }: { product: ConfigurableP
       <aside className="self-start rounded-lg bg-ink p-6 text-white lg:sticky lg:top-6" aria-label="Price">
         <div aria-live="polite">
           <p className="font-head text-6xl font-bold leading-none tracking-tight">{price ? formatMoney(price.gross, price.currency) : "–"}</p>
-          <p className="mt-2 text-[#c3cbd0]">{price ? `Total with VAT and delivery. ${formatUnit(price.perUnitGross, price.currency)} each.` : "Fix the highlighted fields to see a price."}</p>
+          <p className="mt-2 text-[#c3cbd0]">{price ? `Total with VAT and ${price.delivery ? "" : "free "}delivery. ${formatUnit(price.perUnitGross, price.currency)} each${price.delivery ? " before delivery" : ""}.` : "Fix the highlighted fields to see a price."}</p>
           {price?.nextTier && <p className="mt-3 rounded-md bg-white/10 px-3 py-2 text-[0.95rem]">Order {price.nextTier.from.toLocaleString("en-GB")} or more and save {price.nextTier.pct}%. <button type="button" className="font-bold underline underline-offset-4" onClick={() => setS({ ...s, quantity: price.nextTier!.from })}>Try it</button></p>}
         </div>
         <div className="mt-5 grid gap-2.5">
@@ -138,7 +143,7 @@ export function QuickPrice({ products, tax }: { products: ConfigurableProduct[];
         <div className="h-60 text-[#c3cbd0] sm:h-72"><Blank product={product} s={s} /></div>
         <div aria-live="polite" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
           <div><p className="font-head text-[clamp(3.6rem,8vw,5.6rem)] font-bold leading-[0.85] tracking-tight">{price ? formatMoney(price.gross, price.currency) : "–"}</p>
-            <p className="mt-3 text-[#c3cbd0]">{price ? `${formatUnit(price.perUnitGross, price.currency)} each. VAT ${price.delivery ? "and delivery " : "and free delivery "}included.` : Object.values(errors)[0]}</p></div>
+            <p className="mt-3 text-[#c3cbd0]">{price ? `${formatUnit(price.perUnitGross, price.currency)} each${price.delivery ? " before delivery" : ""}. Total includes VAT and ${price.delivery ? "" : "free "}delivery.` : Object.values(errors)[0]}</p></div>
           <Link href={`/products/${product.id}?${price ? toQuery(s) : ""}`} className="btn btn-main">Continue<ArrowRight className="size-5" aria-hidden /></Link>
         </div>
       </div>

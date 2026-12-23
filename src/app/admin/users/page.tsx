@@ -7,7 +7,7 @@ import { getDb, schema } from "@/server/db";
 
 export const metadata: Metadata = { title: "Users" };
 export default async function Users({ searchParams }: PageProps<"/admin/users">) {
-  const me = await requireAdmin("/admin/users"), { q } = await searchParams, term = typeof q === "string" ? q.trim() : "", { users, orders } = schema, like = `%${term.replace(/[\\%_]/g, "\\$&")}%`, db = await getDb();
+  const me = await requireAdmin("/admin/users"), { q } = await searchParams, term = typeof q === "string" ? q.replaceAll("\0", "").trim() : "", { users, orders } = schema, like = `%${term.replace(/[\\%_]/g, "\\$&")}%`, db = await getDb();
   const [list, counts] = await Promise.all([db.select({ id: users.id, name: users.name, email: users.email, company: users.company, role: users.role, status: users.status, createdAt: users.createdAt }).from(users).where(term ? or(ilike(users.name, like), ilike(users.email, like), ilike(users.company, like)) : undefined).orderBy(desc(users.createdAt)).limit(200), db.select({ id: orders.userId, n: count() }).from(orders).groupBy(orders.userId)]), n = new Map(counts.map((c) => [c.id, c.n]));
   return (
     <><h1 className="mb-6 text-4xl">Users</h1><form className="mb-6 flex max-w-lg gap-3"><input name="q" type="search" aria-label="Search users" placeholder="Name, email or company" defaultValue={term} className="field" /><button className="btn btn-main">Search</button></form>

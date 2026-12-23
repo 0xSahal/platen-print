@@ -14,19 +14,27 @@ const key = () => process.env.STRIPE_SECRET_KEY;
 const stripe = () => new Stripe(key()!);
 export const paymentMode = () => (key() ? (key()!.startsWith("sk_live") ? "live" : "stripe-test") : "simulated") as "live" | "stripe-test" | "simulated";
 
+/**
+ * Closes any Stripe page still open for a quote, before it is paid again, re-priced or deleted: an open page could
+ * otherwise take money at an old price, or for an order that no longer exists. Returns true if it was already paid.
+ */
+export async function closePayment(user: User, orderId: string): Promise<boolean> {
+  const o = await getOrder(orderId, user);
+  if (o.paidAt || !key() || !o.paymentRef?.startsWith("cs_")) return false;
+  const old = await stripe().checkout.sessions.retrieve(o.paymentRef).catch(() => null);
+  // Paid a moment ago in another tab, before the webhook landed: record it, never charge twice.
+  if (old?.status === "complete") { await confirmStripe(old.id); return true; }
+  // If this fails because it was paid this very second, stop here instead of carrying on.
+  if (old?.status === "open") await stripe().checkout.sessions.expire(old.id);
+  return false;
+}
+
 export async function startPayment(user: User, orderId: string): Promise<string> {
   const o = await getOrder(orderId, user);
   if (o.paidAt) return `/account/orders/${o.id}`;
   if (!o.address) throw new AppError(422, "Add a delivery address first");
   if (!key()) return `/pay/${o.id}`;
-  if (o.paymentRef?.startsWith("cs_")) {
-    // Paid a moment ago in another tab, before the webhook landed: record it, never charge twice.
-    const old = await stripe().checkout.sessions.retrieve(o.paymentRef).catch(() => null);
-    if (old?.status === "complete") { await confirmStripe(old.id); return `/account/orders/${o.id}?paid=1`; }
-    // A quote edited after opening Checkout must not be payable at its old price. If this fails because it was
-    // paid this very second, stop here instead of opening a second payment.
-    if (old?.status === "open") await stripe().checkout.sessions.expire(old.id);
-  }
+  if (await closePayment(user, o.id)) return `/account/orders/${o.id}?paid=1`;
   const s = await stripe().checkout.sessions.create({
     // Charge exactly what the quote and invoice say. Stripe would otherwise offer a converted local price with a fee on top.
     adaptive_pricing: { enabled: false },

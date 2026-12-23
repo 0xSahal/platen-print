@@ -11,7 +11,7 @@ type Args<P, U> = { req: Request; params: P; user: U; ip: string };
 function assertSameOrigin(req: Request) {
   if (req.method === "GET" || req.method === "HEAD" || req.headers.get("authorization")) return;
   const origin = req.headers.get("origin"), host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (origin && new URL(origin).host !== host) throw new AppError(403, "This request came from another site");
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== host)) throw new AppError(403, "This request came from another site");
 }
 
 function respond(e: unknown) {
@@ -42,7 +42,13 @@ export function route<P>(auth: "public" | "user" | "admin", fn: (a: never) => Pr
   };
 }
 
-export const body = async <T extends z.ZodType>(req: Request, schema: T): Promise<z.infer<T>> => schema.parse(await req.json());
+/** Postgres cannot store NUL characters or half an emoji, so they are dropped before validation. */
+const storable = (_: string, v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : v);
+export const body = async <T extends z.ZodType>(req: Request, schema: T): Promise<z.infer<T>> => {
+  const text = await req.text();
+  if (/"[^"]*\\u0000[^"]*"\s*:/.test(text)) throw new AppError(422, "That contains a character we cannot save");
+  return schema.parse(JSON.parse(text, storable));
+};
 export const isUuid = (s: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 
 export const siteUrl = () => process.env.SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");

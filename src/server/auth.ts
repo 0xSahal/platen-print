@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import type { User } from "./db/schema";
 import { AppError } from "./errors";
@@ -91,19 +91,25 @@ export async function resetPassword(token: string, password: string) {
       .where(and(eq(passwordResets.tokenHash, hashToken(token)), gt(passwordResets.expiresAt, new Date()), sql`${passwordResets.usedAt} is null`)).returning();
     if (!r) throw new AppError(400, "This reset link has expired or was already used. Request a new one");
     await tx.update(users).set({ passwordHash }).where(eq(users.id, r.userId));
+    await tx.update(passwordResets).set({ usedAt: new Date() }).where(and(eq(passwordResets.userId, r.userId), isNull(passwordResets.usedAt))); // older links stop working too
     await tx.delete(sessions).where(eq(sessions.userId, r.userId)); // sign out everywhere
   });
 }
 
+/** Changing the password signs out every other device, in case one of them is the reason for the change. */
 export async function changePassword(user: User, current: string, next: string) {
   if (!(await verifyPassword(current, user.passwordHash))) throw new AppError(400, "Your current password is not right", { current: "Not right" });
-  await (await getDb()).update(users).set({ passwordHash: await hashPassword(next) }).where(eq(users.id, user.id));
+  const db = await getDb(), token = await sessionToken();
+  await db.update(users).set({ passwordHash: await hashPassword(next) }).where(eq(users.id, user.id));
+  await db.delete(sessions).where(and(eq(sessions.userId, user.id), token ? ne(sessions.tokenHash, hashToken(token)) : undefined));
 }
 
-/** The signed-in user. Browsers send the cookie; a mobile app can send the same token as a bearer header. */
+/** Browsers send the cookie; a mobile app can send the same token as a bearer header. */
+const sessionToken = async () => (await headers()).get("authorization")?.match(/^Bearer (.+)$/)?.[1] ?? (await cookies()).get(COOKIE)?.value;
+
+/** The signed-in user. */
 export const getUser = cache(async (): Promise<User | null> => {
-  const bearer = (await headers()).get("authorization")?.match(/^Bearer (.+)$/)?.[1];
-  const token = bearer ?? (await cookies()).get(COOKIE)?.value;
+  const token = await sessionToken();
   if (!token) return null;
   const db = await getDb();
   const [row] = await db.select({ user: users }).from(sessions).innerJoin(users, eq(users.id, sessions.userId))

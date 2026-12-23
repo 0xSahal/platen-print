@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import Papa from "papaparse";
 import { getDb } from "../db";
+import { dayParam, nextDay } from "../dates";
 import { invoiceNo, orderNo } from "./orders";
 import { csvSafe } from "./files";
 
@@ -33,21 +34,23 @@ export async function report(days: number) {
 }
 
 /** Column names follow Xero's sales invoice import template, so the file loads without editing. */
-export async function xeroCsv(from?: string, to?: string) {
+export async function xeroCsv(fromDay?: string | null, toDay?: string | null) {
+  const from = dayParam(fromDay), to = dayParam(toDay);
   const orders = await (await getDb()).query.orders.findMany({
-    where: (o, { and, isNotNull, gte, lt }) => and(isNotNull(o.paidAt), from ? gte(o.paidAt, new Date(from)) : undefined, to ? lt(o.paidAt, new Date(Date.parse(to) + 86_400_000)) : undefined),
+    where: (o, { and, isNotNull, gte, lt }) => and(isNotNull(o.paidAt), from ? gte(o.paidAt, from) : undefined, to ? lt(o.paidAt, nextDay(to)) : undefined),
     orderBy: (o, { asc }) => asc(o.paidAt), with: { user: true, product: true, invoice: true },
   });
   const day = (d: Date) => d.toLocaleDateString("en-GB", { timeZone: "Europe/London" });
   const money = (p: number) => (p / 100).toFixed(2);
   const lines = orders.flatMap((o) => {
     const base = {
-      "*ContactName": csvSafe(o.user.company || o.user.name), EmailAddress: o.user.email, POAddressLine1: csvSafe(o.address?.line1 ?? ""), POCity: csvSafe(o.address?.city ?? ""), POPostalCode: o.address?.postcode ?? "", POCountry: o.address?.country ?? "",
+      "*ContactName": o.user.company || o.user.name, EmailAddress: o.user.email, POAddressLine1: o.address?.line1 ?? "", POCity: o.address?.city ?? "", POPostalCode: o.address?.postcode ?? "", POCountry: o.address?.country ?? "",
       "*InvoiceNumber": o.invoice ? invoiceNo(o.invoice.seq) : "", Reference: orderNo(o), "*InvoiceDate": day(o.paidAt!), "*DueDate": day(o.paidAt!),
     };
     const tail = { "*AccountCode": "200", "*TaxType": o.price.vatPct === 20 ? "20% (VAT on Income)" : `${o.price.vatPct}%`, Currency: o.price.currency };
     const item = { ...base, InventoryItemCode: o.product.code, "*Description": `${o.selection.quantity} × ${o.product.name}`, "*Quantity": 1, "*UnitAmount": money(o.price.net - o.price.delivery), ...tail };
     return o.price.delivery ? [item, { ...base, InventoryItemCode: "DELIVERY", "*Description": "Delivery", "*Quantity": 1, "*UnitAmount": money(o.price.delivery), ...tail }] : [item];
   });
-  return Papa.unparse(lines);
+  // Customers type most of these values, so none may reach a spreadsheet as a formula.
+  return Papa.unparse(lines.map((l) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, typeof v === "string" ? csvSafe(v) : v]))));
 }

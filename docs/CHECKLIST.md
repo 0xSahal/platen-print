@@ -13,7 +13,7 @@ How to see each item from the brief's testing list, and what checks it automatic
 | Reorder | Account > Reorder on a finished job. Once paid, it skips the proof | `tests/flow`, `scripts/journey` |
 | Admin pipeline and download | Admin > Pipeline, open a job, mark it complete | `scripts/journey` |
 | Responsive | Every screen works from 375 px up, including the designer | Checked by hand |
-| Errors and edge cases | Wrong password, disguised file, oversize label, list with a missing column, someone else's order link | `tests/flow`, `scripts/journey` |
+| Errors and edge cases | Wrong password, disguised file, oversize label, list with a missing column, someone else's order link | `tests/flow`, `tests/edge`, `scripts/journey`, `scripts/edge` |
 
 ## Deliverables
 

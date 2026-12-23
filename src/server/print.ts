@@ -1,7 +1,7 @@
 import { crc32 } from "node:zlib";
 import { Resvg } from "@resvg/resvg-js";
 import sharp from "sharp";
-import { cmyk, PDFDocument, PDFImage, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Op, degrees, type PDFPage } from "pdf-lib";
+import { cmyk, PDFDocument, PDFImage, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Op, degrees, type PDFPage, type TransformationMatrix } from "pdf-lib";
 import { holePaths, type Paint, type Piece } from "@/engine/render";
 import { outline, type Cmd } from "@/engine/geometry";
 
@@ -53,6 +53,30 @@ function cutColourSpace(pdf: PDFDocument, page: PDFPage) {
   res.set(PDFName.of("ColorSpace"), pdf.context.obj({ Cut: cs }));
 }
 
+/**
+ * What a viewer shows of a page: its crop box, turned by its rotation. The proof is drawn from that view, so print
+ * must use it too. pdf-lib alone would place the uncropped, unturned page. The matrix keeps the box's own
+ * proportions, because drawPage stretches it to the final size afterwards.
+ */
+export function visiblePage(page: PDFPage) {
+  const m = page.getMediaBox(), c = page.getCropBox();
+  let left = Math.max(m.x, c.x), bottom = Math.max(m.y, c.y), right = Math.min(m.x + m.width, c.x + c.width), top = Math.min(m.y + m.height, c.y + c.height);
+  if (right <= left || top <= bottom) [left, bottom, right, top] = [m.x, m.y, m.x + m.width, m.y + m.height];
+  const w = right - left, h = top - bottom, turn = ((Math.round(page.getRotation().angle / 90) % 4) + 4) % 4, x = -left / w, y = -bottom / h;
+  const matrix = ([
+    [1, 0, 0, 1, x * w, y * h],
+    [0, -h / w, w / h, 0, y * w, (1 - x) * h],
+    [-1, 0, 0, -1, (1 - x) * w, (1 - y) * h],
+    [0, h / w, -w / h, 0, (1 - y) * w, x * h],
+  ] as TransformationMatrix[])[turn];
+  return { width: turn % 2 ? h : w, height: turn % 2 ? w : h, box: { left, bottom, right, top }, matrix };
+}
+
+async function embedVisible(pdf: PDFDocument, bytes: Uint8Array) {
+  const page = (await PDFDocument.load(bytes)).getPage(0), v = visiblePage(page);
+  return pdf.embedPage(page, v.box, v.matrix);
+}
+
 export interface PdfJob { title: string; piece: Piece; cutLine: boolean; pages: Paint[][]; printables: PrintableMap }
 
 export async function buildPdf(job: PdfJob): Promise<Uint8Array> {
@@ -61,8 +85,8 @@ export async function buildPdf(job: PdfJob): Promise<Uint8Array> {
   const edge = SLUG + p.bleed, W = (p.w + 2 * edge) * PT, H = (p.h + 2 * edge) * PT;
   const X = (x: number) => (x + edge) * PT, Y = (y: number) => H - (y + edge) * PT;
 
-  const embedded = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>> | Awaited<ReturnType<PDFDocument["embedPdf"]>>[number]>();
-  for (const [id, f] of job.printables) embedded.set(id, f.type === "png" ? await pdf.embedPng(f.bytes) : (await pdf.embedPdf(f.bytes, [0]))[0]);
+  const embedded = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>> | Awaited<ReturnType<PDFDocument["embedPage"]>>>();
+  for (const [id, f] of job.printables) embedded.set(id, f.type === "png" ? await pdf.embedPng(f.bytes) : await embedVisible(pdf, f.bytes));
 
   for (const paints of job.pages) {
     const page = pdf.addPage([W, H]);

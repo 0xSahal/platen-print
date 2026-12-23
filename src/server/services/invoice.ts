@@ -19,7 +19,7 @@ export async function invoicePdf(o: Awaited<ReturnType<typeof getOrder>>) {
   const money = (p: number) => formatMoney(p, o.price.currency), a = o.address, p = o.price;
 
   text("Platen", 20, 25, 22, { bold: true }); text("VAT invoice and receipt", 190, 25, 13, { right: true });
-  text(invoiceNo(o.invoice.seq), 190, 34, 10, { right: true }); text(o.invoice.issuedAt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }), 190, 40, 9, { right: true, grey: true }); text(`Order ${orderNo(o)}`, 190, 46, 9, { right: true, grey: true });
+  text(invoiceNo(o.invoice.seq), 190, 34, 10, { right: true }); text(o.invoice.issuedAt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }), 190, 40, 9, { right: true, grey: true }); text(`Order ${orderNo(o)}`, 190, 46, 9, { right: true, grey: true });
   text("Billed to", 20, 58, 9, { grey: true });
   [o.user.company, a?.name ?? o.user.name, a?.line1, a?.line2, a && `${a.city} ${a.postcode}`, a?.country, o.user.email].filter(Boolean).forEach((l, i) => text(l!, 20, 65 + i * 5.6, 10));
   let y = 118; rule(y - 5);
@@ -31,7 +31,7 @@ export async function invoicePdf(o: Awaited<ReturnType<typeof getOrder>>) {
   text("Net", 130, y); text(money(p.net), 190, y, 10, { right: true }); y += 7;
   text(`VAT ${p.vatPct}%`, 130, y); text(money(p.vat), 190, y, 10, { right: true }); y += 9;
   text("Total paid", 130, y, 12, { bold: true }); text(money(p.gross), 190, y, 12, { right: true, bold: true }); y += 14;
-  text(`Paid on ${o.paidAt.toLocaleDateString("en-GB")}${o.paymentProvider === "simulated" ? " by test payment. No money was taken" : " by card"}`, 20, y, 9, { grey: true, w: 150 });
+  text(`Paid on ${o.paidAt.toLocaleDateString("en-GB", { timeZone: "Europe/London" })}${o.paymentProvider === "simulated" ? " by test payment. No money was taken" : " by card"}`, 20, y, 9, { grey: true, w: 150 });
   text("Demonstration project. Platen is not a registered business and this is not a tax document.", 20, 280, 8, { grey: true, w: 165 });
   return pdf.save();
 }

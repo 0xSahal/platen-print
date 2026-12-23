@@ -11,7 +11,7 @@ export function toQuery(s: Selection): string {
 /** Anything missing or out of range falls back to the product's default. */
 export function fromQuery(config: ProductConfig, q: Record<string, string | string[] | undefined>): Selection {
   const d = defaultSelection(config), get = (k: string) => (typeof q[k] === "string" ? (q[k] as string) : undefined);
-  const num = (k: string, r: { min: number; max: number }, f: number, whole = false) => { const n = Number(get(k)); return get(k) && Number.isFinite(n) ? Math.min(r.max, Math.max(r.min, whole ? Math.round(n) : n)) : f; };
+  const num = (k: string, r: { min: number; max: number }, f: number, whole = false) => { const n = Number(get(k)); return get(k) && Number.isFinite(n) ? Math.min(r.max, Math.max(r.min, whole ? Math.round(n) : Math.round(n * 10) / 10)) : f; };
   const shape = get("shape") as ShapeId;
   return {
     shape: SHAPE_IDS.includes(shape) && config.shapes.some((s) => s.id === shape) ? shape : d.shape,

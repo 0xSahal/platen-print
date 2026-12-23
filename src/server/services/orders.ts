@@ -4,6 +4,7 @@ import { blockedReason, STAGE_INFO, type Stage } from "@/engine/pipeline";
 import type { Selection, VariableData } from "@/engine/types";
 import { getDb, schema, type Db } from "../db";
 import type { Address, Artwork, Order, User } from "../db/schema";
+import { dayParam, nextDay } from "../dates";
 import { AppError, notFound } from "../errors";
 import { checkArtwork } from "./artwork";
 import { getProduct } from "./catalogue";
@@ -88,6 +89,7 @@ export async function reorder(user: User, id: string) {
   const o = await getOrder(id, user);
   const approved = o.proofs.find((p) => p.id === o.approvedProofId);
   if (!approved) throw new AppError(409, "Only jobs with an approved proof can be reordered");
+  if (!o.product.active) throw new AppError(409, "We no longer offer this product. Contact us about a replacement");
   return createQuote(user, { productId: o.productId, selection: o.selection, artwork: approved.artwork, variableData: approved.variableData, reference: o.reference ?? undefined }, o.id);
 }
 
@@ -103,7 +105,7 @@ export async function markPaid(id: string, provider: string, ref: string, amount
     const o = await lock(tx, id);
     if (o.paidAt) return null;
     const short = amount !== o.gross ? `Paid ${formatMoney(amount)} but the order total is ${formatMoney(o.gross)}. Check before production` : undefined;
-    await tx.update(orders).set({ paidAt: new Date(), paymentProvider: provider, paymentRef: ref, stage: "order", updatedAt: new Date() }).where(eq(orders.id, id));
+    await tx.update(orders).set({ paidAt: new Date(), paymentProvider: provider, paymentRef: ref, stage: "order", archivedAt: null, updatedAt: new Date() }).where(eq(orders.id, id));
     await tx.insert(invoices).values({ orderId: id }).onConflictDoNothing();
     await log(tx, id, "quote", "order", "Payment", short ?? `${formatMoney(amount, o.price.currency)} received`);
     return o;
@@ -246,17 +248,21 @@ export async function searchJobs(f: JobFilter) {
   const db = await getDb(), { users, products } = schema, conds = [f.archived ? sql`${orders.archivedAt} is not null` : isNull(orders.archivedAt)];
   if (f.stage) conds.push(sql`${orders.stage}::text = ${f.stage}`);
   if (f.product) conds.push(sql`(${orders.productId} = ${f.product} or ${products.divisionId} = ${f.product})`);
-  if (f.from && !isNaN(Date.parse(f.from))) conds.push(sql`${orders.createdAt} >= ${new Date(f.from).toISOString()}::timestamptz`);
-  if (f.to && !isNaN(Date.parse(f.to))) conds.push(sql`${orders.createdAt} < ${new Date(Date.parse(f.to) + 86_400_000).toISOString()}::timestamptz`);
+  const from = dayParam(f.from), to = dayParam(f.to);
+  if (from) conds.push(sql`${orders.createdAt} >= ${from.toISOString()}::timestamptz`);
+  if (to) conds.push(sql`${orders.createdAt} < ${nextDay(to).toISOString()}::timestamptz`);
   if (f.q?.trim()) {
     const like = `%${f.q.trim().replace(/[\\%_]/g, "\\$&")}%`;
     conds.push(sql`(${users.name} ilike ${like} or ${users.email} ilike ${like} or ${users.company} ilike ${like} or ${orders.reference} ilike ${like} or ('PL-' || (1000 + ${orders.seq})) ilike ${like})`);
   }
-  const where = and(...conds), page = Math.max(1, f.page ?? 1);
+  const where = and(...conds), asked = Math.min(1e6, Math.max(1, Math.trunc(f.page ?? 1) || 1));
   const base = () => db.select({ order: orders, user: { name: users.name, email: users.email, company: users.company }, product: { name: products.name } }).from(orders).innerJoin(users, eq(users.id, orders.userId)).innerJoin(products, eq(products.id, orders.productId)).where(where);
+  const pageOf = (p: number) => base().orderBy(desc(orders.createdAt)).limit(PAGE_SIZE).offset((p - 1) * PAGE_SIZE);
   const [rows, [{ n }]] = await Promise.all([
-    base().orderBy(desc(orders.createdAt)).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
+    pageOf(asked),
     db.select({ n: sql<number>`count(*)::int` }).from(orders).innerJoin(users, eq(users.id, orders.userId)).innerJoin(products, eq(products.id, orders.productId)).where(where),
   ]);
-  return { rows, total: n, page, pages: Math.max(1, Math.ceil(n / PAGE_SIZE)) };
+  const pages = Math.max(1, Math.ceil(n / PAGE_SIZE));
+  // An old link, or jobs archived since: show the last page instead of an empty one.
+  return asked > pages ? { rows: await pageOf(pages), total: n, page: pages, pages } : { rows, total: n, page: asked, pages };
 }

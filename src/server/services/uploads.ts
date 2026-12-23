@@ -7,7 +7,7 @@ import { getDb, schema } from "../db";
 import type { Upload, User } from "../db/schema";
 import { AppError, notFound } from "../errors";
 import { FONT_DIR } from "../fonts";
-import { toMono, type Printable, type PrintableMap } from "../print";
+import { toMono, visiblePage, type Printable, type PrintableMap } from "../print";
 import { storage } from "../storage";
 
 const { uploads } = schema;
@@ -52,11 +52,18 @@ function sniff(b: Buffer): "png" | "jpg" | "webp" | "pdf" | "svg" | "ps" | null 
   return null;
 }
 
+/** Longer and thinner than this is not a printable product, and drawing it could use up the server's memory. */
+const MAX_RATIO = 60;
+
 function renderSvgFile(b: Buffer, px: number) {
   const text = b.toString("utf8");
-  if (/<!ENTITY/i.test(text) || /<(?:\w+:)?image\b[^>]*?href\s*=\s*["'](?!data:)/i.test(text)) throw new AppError(422, "This SVG links to other files. Embed its images and export it again");
-  const r = new Resvg(text, { fitTo: { mode: "width", value: px }, font: { loadSystemFonts: false, fontDirs: [FONT_DIR] } });
-  return { png: Buffer.from(r.render().asPng()), w: r.width, h: r.height, hasText: /<text[\s>]/i.test(text) };
+  // Ordinary web links are harmless. Anything else may only point inside the file itself.
+  if (/<!ENTITY/i.test(text) || /\bhref\s*=\s*(["'])\s*(?!data:|#|\1)/i.test(text.replace(/<(?:\w+:)?a\b[^>]*>/gi, ""))) throw new AppError(422, "This SVG links to other files. Embed its images and export it again");
+  const font = { loadSystemFonts: false, fontDirs: [FONT_DIR] }, { width: w, height: h } = new Resvg(text, { font });
+  if (!(w > 0 && h > 0) || Math.max(w / h, h / w) > MAX_RATIO) throw new AppError(422, "This SVG has no usable size, or is far too long and thin. Check its artboard and export it again");
+  // Fit the longer side: fitting the width alone would make a tall file enormous.
+  const r = new Resvg(text, { fitTo: { mode: w >= h ? "width" : "height", value: px }, font });
+  return { png: Buffer.from(r.render().asPng()), w, h, hasText: /<text[\s>]/i.test(text) };
 }
 
 async function renderPdfPage(b: Buffer) {
@@ -91,7 +98,7 @@ export async function finishUpload(user: User, id: string): Promise<Upload> {
       preview = s.png; meta.mmW = (s.w * 25.4) / 96; meta.mmH = (s.h * 25.4) / 96;
       if (s.hasText) notes.push("Contains live text. Convert text to outlines for an exact match");
     } else if (kind === "pdf") {
-      const pdf = await PDFDocument.load(bytes), page = pdf.getPage(0), box = page.getSize();
+      const pdf = await PDFDocument.load(bytes), box = visiblePage(pdf.getPage(0));
       meta.mmW = (box.width * 25.4) / 72; meta.mmH = (box.height * 25.4) / 72;
       const r = await renderPdfPage(bytes);
       preview = r.png; meta.pages = r.pages;

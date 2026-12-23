@@ -46,6 +46,7 @@ npm run lint
 npm run build
 node scripts/smoke.mjs   [url]   # every page, for each role
 node scripts/journey.mjs [url]   # sign-up to reorder, plus refusals. Creates test jobs
+node scripts/edge.mjs    [url]   # 137 awkward or hostile inputs. Development only: needs the simulated payment page
 ```
 
 ## More

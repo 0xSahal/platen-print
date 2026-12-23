@@ -28,6 +28,10 @@ export interface DesignerProps {
 }
 
 type Tab = "templates" | "text" | "image" | "background" | "list" | "size";
+type Size = Pick<Selection, "shape" | "width" | "height">;
+/** One undo step. The size travels with the artwork, because the artwork was fitted to it. */
+interface Step { doc: DesignDoc; size: Size }
+const sizeOf = (s: Selection): Size => ({ shape: s.shape, width: s.width, height: s.height });
 const uid = () => Math.random().toString(36).slice(2, 10);
 const PALETTE = ["#111111", "#ffffff", "#c9005f", "#e5341d", "#ff7a1a", "#ffd52e", "#c6f221", "#0b6b4a", "#009fe3", "#0b2f6b", "#5b2a86", "#6b4429"];
 
@@ -47,7 +51,8 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
   const [selection, setSelection] = useState(initial.selection), [doc, setDoc] = useState(initial.doc), [data, setData] = useState(initial.data);
   const [sampleRow, setSampleRow] = useState(initial.sampleRow ?? null), [name, setName] = useState(initial.name ?? ""), [savedId, setSavedId] = useState(designId);
   const [picked, setPicked] = useState<string | null>(null), [tab, setTab] = useState<Tab>(initial.doc.elements.length ? "text" : "templates"), [rowIndex, setRowIndex] = useState(0);
-  const [past, setPast] = useState<DesignDoc[]>([]), [future, setFuture] = useState<DesignDoc[]>([]), stable = useRef(initial.doc);
+  const [past, setPast] = useState<Step[]>([]), [future, setFuture] = useState<Step[]>([]), stable = useRef(initial.doc), size = useRef(sizeOf(initial.selection));
+  const fitted = useRef<{ from: Step; result: DesignDoc } | null>(null);
   const [preview, setPreview] = useState(false), [busy, setBusy] = useState<string | null>(null), [message, setMessage] = useState<{ tone: "ok" | "bad"; text: string } | null>(null), [note, setNote] = useState("");
   const textBox = useRef<HTMLTextAreaElement>(null), imageInput = useRef<HTMLInputElement>(null), dirty = useRef(false);
 
@@ -60,14 +65,16 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
   const el = doc.elements.find((e) => e.id === picked) ?? null;
 
   /* ---- history ---- */
-  const commit = useCallback((next: DesignDoc) => { const before = stable.current; setPast((p) => [...p.slice(-59), before]); setFuture([]); stable.current = next; dirty.current = true; setDoc(next); }, []);
-  const undo = useCallback(() => { if (!past.length) return; const prev = past[past.length - 1]; setFuture((f) => [stable.current, ...f]); setPast(past.slice(0, -1)); stable.current = prev; setDoc(prev); }, [past]);
-  const redo = useCallback(() => { if (!future.length) return; const [n, ...rest] = future, before = stable.current; setPast((p) => [...p, before]); setFuture(rest); stable.current = n; setDoc(n); }, [future]);
+  const commit = useCallback((next: DesignDoc, nextSize?: Size) => { const before = { doc: stable.current, size: size.current }; setPast((p) => [...p.slice(-59), before]); setFuture([]); stable.current = next; if (nextSize) size.current = nextSize; dirty.current = true; setDoc(next); }, []);
+  const restore = useCallback((s: Step) => { stable.current = s.doc; size.current = s.size; dirty.current = true; setDoc(s.doc); setShown((x) => ({ ...x, ...s.size })); setSelection((x) => ({ ...x, ...s.size })); }, []);
+  const undo = useCallback(() => { if (!past.length) return; const now = { doc: stable.current, size: size.current }; setFuture((f) => [now, ...f]); setPast(past.slice(0, -1)); restore(past[past.length - 1]); }, [past, restore]);
+  const redo = useCallback(() => { if (!future.length) return; const [n, ...rest] = future, now = { doc: stable.current, size: size.current }; setPast((p) => [...p, now]); setFuture(rest); restore(n); }, [future, restore]);
 
   const put = useCallback((next: DesignElement, done = true) => { const d = { ...doc, elements: doc.elements.map((e) => (e.id === next.id ? next : e)) }; if (done) commit(d); else setDoc(d); }, [doc, commit]);
   /** Applies a change and keeps the element printable. */
   const edit = useCallback((patch: Partial<TextElement> & Partial<DesignElement>) => { if (el) put(clampBox({ ...el, ...patch } as DesignElement, edges, [piece.w / 2, piece.h / 2])); }, [el, put, edges, piece]);
-  const add = (e: DesignElement) => { const placed = clampBox(e, edges, [piece.w / 2, piece.h / 2]); commit({ ...doc, elements: [...doc.elements, placed] }); setPicked(placed.id); };
+  /** Reads the newest artwork, because an image can finish uploading long after the click. */
+  const add = (e: DesignElement) => { const placed = clampBox(e, edges, [piece.w / 2, piece.h / 2]), now = stable.current; commit({ ...now, elements: [...now.elements, placed] }); setPicked(placed.id); };
   const remove = useCallback(() => { if (!picked) return; commit({ ...doc, elements: doc.elements.filter((e) => e.id !== picked) }); setPicked(null); }, [picked, doc, commit]);
   const duplicate = useCallback(() => { if (!el) return; const c = clampBox({ ...el, id: uid(), x: el.x + piece.w * 0.04, y: el.y + piece.h * 0.04 }, edges, [piece.w / 2, piece.h / 2]); commit({ ...doc, elements: [...doc.elements, c] }); setPicked(c.id); }, [el, doc, commit, edges, piece]);
   const reorder = (by: 1 | -1) => { const i = doc.elements.findIndex((e) => e.id === picked), j = i + by; if (i < 0 || j < 0 || j >= doc.elements.length) return; const list = [...doc.elements]; [list[i], list[j]] = [list[j], list[i]]; commit({ ...doc, elements: list }); };
@@ -77,7 +84,14 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
     setSelection(s); dirty.current = true;
     const ok = [["width", s.width], ["height", s.height]].every(([k, v]) => { const r = config[k as "width"]; return Number.isFinite(v) && (v as number) >= r.min && (v as number) <= r.max; });
     if (!ok) return;
-    if (s.width !== shown.width || s.height !== shown.height || s.shape !== shown.shape) commit(fitDoc(doc, { w: shown.width, h: shown.height }, pieceFor(config, s)));
+    if (s.width !== shown.width || s.height !== shown.height || s.shape !== shown.shape) {
+      // Several size changes in a row all start from the artwork before the first one. Typing 250 passes through 25,
+      // and fitting step by step would leave everything shrunk.
+      const from = fitted.current?.result === stable.current ? fitted.current.from : { doc: stable.current, size: size.current };
+      const result = fitDoc(from.doc, { w: from.size.width, h: from.size.height }, pieceFor(config, s));
+      fitted.current = { from, result };
+      commit(result, sizeOf(s));
+    }
     setShown(s);
   }
   function applyTemplate(t: DesignerTemplate) {
@@ -99,7 +113,7 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
     if (!restoreDraft) return;
     // localStorage only exists in the browser, so the draft has to be read after the first render.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    try { const d = JSON.parse(localStorage.getItem(draftKey) ?? "null"); if (d?.doc) { setSelection(d.selection); setShown(d.selection); stable.current = d.doc; setDoc(d.doc); setData(d.data); setSampleRow(d.sampleRow ?? null); dirty.current = true; } } catch { /* a damaged draft is ignored */ }
+    try { const d = JSON.parse(localStorage.getItem(draftKey) ?? "null"); if (d?.doc) { setSelection(d.selection); setShown(d.selection); stable.current = d.doc; size.current = sizeOf(d.selection); setDoc(d.doc); setData(d.data); setSampleRow(d.sampleRow ?? null); dirty.current = true; } } catch { /* a damaged draft is ignored */ }
   }, [restoreDraft, draftKey]);
   const saveDraft = useCallback(() => { try { localStorage.setItem(draftKey, JSON.stringify({ selection: shown, doc, data, sampleRow })); } catch { /* storage may be full or blocked */ } }, [draftKey, shown, doc, data, sampleRow]);
   useEffect(() => { if (order || designId || !dirty.current) return; const t = setTimeout(saveDraft, 600); return () => clearTimeout(t); }, [saveDraft, order, designId]);
@@ -160,8 +174,8 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
         <Field label="Words" hint={config.variable ? "Type {{name}} to fill it from a list" : undefined}>{(p) => <textarea {...p} ref={textBox} rows={2} className="field" value={el.text} maxLength={300} onChange={(e) => edit({ text: e.target.value })} />}</Field>
         <div><p className="label">Font</p><div className="grid grid-cols-2 gap-2">{FONT_IDS.map((f) => <FontButton key={f} id={f} on={el.font === f} fonts={fonts} pick={() => edit({ font: f })} />)}</div></div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Size (pt)">{(p) => <NumberInput {...p} value={el.maxPt} onChange={(n) => n >= 3 && n <= 1200 && edit({ maxPt: n, minPt: Math.min(el.minPt, n) })} />}</Field>
-          <Field label="Smallest (pt)">{(p) => <NumberInput {...p} value={el.minPt} onChange={(n) => n >= 3 && n <= el.maxPt && edit({ minPt: n })} />}</Field>
+          <Field label="Size (pt)">{(p) => <NumberInput {...p} key={el.id} lazy value={el.maxPt} onChange={(n) => n >= 3 && n <= 1200 && edit({ maxPt: n, minPt: Math.min(el.minPt, n) })} />}</Field>
+          <Field label="Smallest (pt)">{(p) => <NumberInput {...p} key={el.id} lazy value={el.minPt} onChange={(n) => n >= 3 && n <= el.maxPt && edit({ minPt: n })} />}</Field>
           <Field label="Letter spacing">{(p) => <input {...p} type="range" min={-50} max={300} step={5} value={el.tracking} onChange={(e) => edit({ tracking: +e.target.value, minTracking: Math.min(el.minTracking, +e.target.value) })} className="h-11 w-full accent-accent" />}</Field>
           <div><p className="label">Align</p><div className="flex gap-1">{([["left", AlignLeft], ["center", AlignCenter], ["right", AlignRight]] as const).map(([a, Icon]) => <button key={a} type="button" aria-label={`Align ${a}`} aria-pressed={el.align === a} onClick={() => edit({ align: a })} className={`grid size-11 place-items-center rounded-md border ${el.align === a ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"}`}><Icon className="size-5" /></button>)}</div></div>
         </div>
@@ -169,7 +183,7 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
         {(() => { const t = layoutText(el, fonts[el.font]!, row); return t.shrunk && !t.overflow ? <p className="text-sm text-soft">Now printing at {t.pt.toFixed(1)} pt{t.tracking !== el.tracking ? `, spacing ${t.tracking}` : ""} so it fits.</p> : null; })()}
       </>}
       {el.type !== "image" && !mono && <div><p className="label">Colour</p><Colours mono={mono} value={el.color} onPick={(c) => c && edit({ color: c })} /></div>}
-      <Field label="Angle (degrees)">{(p) => <NumberInput {...p} value={Math.round(el.rotation)} onChange={(n) => Number.isFinite(n) && n <= 360 && edit({ rotation: n })} />}</Field>
+      <Field label="Angle (degrees)">{(p) => <NumberInput {...p} key={el.id} lazy value={Math.round(el.rotation)} onChange={(n) => Number.isFinite(n) && n <= 360 && edit({ rotation: n })} />}</Field>
     </section>
   );
 
@@ -232,7 +246,7 @@ export function Designer({ product, tax, templates, signedIn, isAdmin, initial, 
           <div className="mt-auto grid gap-3 border-t border-line pt-4 max-lg:sticky max-lg:bottom-0 max-lg:bg-sheet">
             {message && <Notice tone={message.tone} role={message.tone === "bad" ? "alert" : "status"}>{message.text}</Notice>}
             {order ? <Field label="Note about this version (optional)">{(p) => <input {...p} className="field" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />}</Field>
-              : <div aria-live="polite"><p className="font-head text-4xl font-bold leading-none">{price ? formatMoney(price.gross, price.currency) : "–"}</p><p className="mt-1 text-sm text-soft">{price ? `${price.quantity.toLocaleString("en-GB")} at ${formatUnit(price.perUnitGross, price.currency)} each, VAT and delivery included` : `Quantity must be ${config.quantity.min} to ${config.quantity.max.toLocaleString("en-GB")}`}</p></div>}
+              : <div aria-live="polite"><p className="font-head text-4xl font-bold leading-none">{price ? formatMoney(price.gross, price.currency) : "–"}</p><p className="mt-1 text-sm text-soft">{price ? `${price.quantity.toLocaleString("en-GB")} at ${formatUnit(price.perUnitGross, price.currency)} each${price.delivery ? " before delivery" : ""}. Total includes VAT and ${price.delivery ? "" : "free "}delivery` : `Quantity must be ${config.quantity.min} to ${config.quantity.max.toLocaleString("en-GB")}`}</p></div>}
             <button type="button" className="btn btn-main w-full" disabled={Boolean(busy) || !fonts || errors.length > 0 || !valid || (!order && !price)} onClick={next}>{busy ? `${busy}…` : nextLabel}</button>
             {errors.length > 0 && <p className="text-sm text-soft">Fix {errors.length === 1 ? "the item" : `the ${errors.length} items`} in the print check to continue.</p>}
           </div>

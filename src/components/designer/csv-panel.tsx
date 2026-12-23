@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Download, FileSpreadsheet } from "lucide-rea
 import { normaliseKey, type FontMap } from "@/engine/text";
 import { preflightMerge, variablesIn } from "@/engine/preflight";
 import type { DesignDoc, VariableData } from "@/engine/types";
+import { decodeList, parseList } from "@/lib/list-file";
 import { Field, Notice } from "../ui";
 import { NumberInput } from "../configurator";
 
@@ -16,12 +17,7 @@ export function CsvPanel({ doc, fonts, data, onData, index, onIndex, rowCount }:
   const vars = variablesIn(doc), issues = data ? preflightMerge(doc, data, fonts) : [], errors = issues.filter((i) => i.level === "error");
 
   function read(text: string) {
-    const r = Papa.parse<string[]>(text.replace(/^\ufeff/, "").trim(), { skipEmptyLines: "greedy" }), [head, ...rows] = r.data;
-    if (!head || !rows.length) return setError("That list needs a heading row and at least one row below it.");
-    if (rows.length > MAX_ROWS) return setError(`That list has ${rows.length} rows. The limit is ${MAX_ROWS} per order, so split it into two.`);
-    if (head.length > 20) return setError("That list has more than 20 columns. Keep only the ones you print.");
-    setError(null); onIndex(0);
-    onData({ columns: head.map((h) => h.trim().slice(0, 60)), rows: rows.map((x) => head.map((_, i) => (x[i] ?? "").trim().slice(0, 200))) });
+    try { onData(parseList(text, MAX_ROWS)); setError(null); onIndex(0); } catch (e) { setError((e as Error).message); }
   }
   function template() {
     const a = document.createElement("a"), sample = Object.fromEntries(vars.map((v) => [v, v.includes("num") ? "101" : "Sample"]));
@@ -32,7 +28,7 @@ export function CsvPanel({ doc, fonts, data, onData, index, onIndex, rowCount }:
   return (
     <div className="grid gap-4">
       <p className="text-soft">This design prints {vars.map((v, i) => <span key={v}>{i ? " and " : ""}<b className="text-ink">{`{{${v}}}`}</b></span>)}. Your list needs a column for each{rowCount ? `, and ${rowCount} rows to match the order` : ""}.</p>
-      <input ref={file} type="file" accept=".csv,.txt,.tsv,text/csv" className="sr-only" tabIndex={-1} aria-label="Choose a CSV file" onChange={(e) => { const f = e.target.files?.[0]; if (f && f.size > 2_000_000) setError("That file is over 2 MB. A list of names should be far smaller."); else if (f) void f.text().then(read); e.target.value = ""; }} />
+      <input ref={file} type="file" accept=".csv,.txt,.tsv,text/csv" className="sr-only" tabIndex={-1} aria-label="Choose a CSV file" onChange={(e) => { const f = e.target.files?.[0]; if (f && f.size > 2_000_000) setError("That file is over 2 MB. A list of names should be far smaller."); else if (f) void f.arrayBuffer().then((b) => read(decodeList(new Uint8Array(b)))); e.target.value = ""; }} />
       <div className="flex flex-wrap gap-2"><button type="button" className="btn btn-main btn-sm" onClick={() => file.current?.click()}><FileSpreadsheet className="size-4" aria-hidden />{data ? "Replace CSV" : "Upload CSV"}</button><button type="button" className="btn btn-line btn-sm" onClick={template}><Download className="size-4" aria-hidden />Get a blank list</button></div>
       {error && <Notice tone="bad" role="alert">{error}</Notice>}
       {!data && <>

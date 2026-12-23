@@ -22,9 +22,14 @@ export const placeholdersIn = (text: string) => [...text.matchAll(TOKEN)].map((m
 /** Placeholder names match CSV headings without caring about case or spacing. */
 export const normaliseKey = (k: string) => k.trim().toLowerCase().replace(/[\s_-]+/g, "_");
 
+/**
+ * Makes pasted text printable. Accents typed on a Mac arrive as letter plus accent and are joined into one character;
+ * tabs and special spaces become plain spaces; invisible characters go.
+ */
+const tidy = (s: string) => s.normalize("NFC").replace(/\r\n?/g, "\n").replace(/[\t\u00a0\u2000-\u200a\u202f]/g, " ").replace(/[\u00ad\u200b-\u200f\u2060\ufeff\ufe0f]/g, "");
+
 export function fillPlaceholders(text: string, row?: Row): string {
-  if (!row) return text;
-  return text.replace(TOKEN, (whole, key: string) => row[normaliseKey(key)] ?? whole);
+  return tidy(row ? text.replace(TOKEN, (whole, key: string) => (Object.hasOwn(row, normaliseKey(key)) ? row[normaliseKey(key)] : whole)) : text);
 }
 
 export interface TextLayout {
